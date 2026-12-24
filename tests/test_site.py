@@ -111,7 +111,7 @@ class TestProductSite(unittest.TestCase):
         self.assertIn("data-second-wind", self.html)
         self.assertIn("Loading authoritative runs", self.html)
         for connector in (
-            "Google Workspace", "Slack", "GitHub", "Cloudflare", "n8n", "Stripe",
+            "Google Workspace", "Slack", "GitHub", "Cloudflare", "Workflow automation", "Stripe",
             "BigQuery", "Atlassian", "Salesforce",
         ):
             self.assertIn(f'data-connector="{connector}"', self.html)
@@ -121,7 +121,7 @@ class TestProductSite(unittest.TestCase):
         self.assertNotIn("Where is Prime Intellect?", self.html)
         self.assertNotIn('class="execution-note"', self.html)
         for brand_asset in (
-            "google.svg", "slack.svg", "github.svg", "cloudflare.svg", "n8n.svg",
+            "google.svg", "slack.svg", "github.svg", "cloudflare.svg", "workflow.svg",
             "stripe.svg", "bigquery.svg", "atlassian.svg", "salesforce.svg",
             "hyperagent.svg", "openclaw.svg",
         ):

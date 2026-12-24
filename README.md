@@ -292,7 +292,7 @@ demo.
 ## Connections: implemented boundaries, honest availability
 
 Rally ships ten pinned, deny-by-default gateway adapters and provider-safe
-presets for Google Workspace, Slack, GitHub, Cloudflare Observability, n8n,
+presets for Google Workspace, Slack, GitHub, Cloudflare Observability, workflow automation,
 Stripe, BigQuery, Atlassian, Salesforce, and Hyperagent. Each run receives an
 immutable, user-bound authority snapshot. Claude receives a strict MCP config;
 Codex ignores unrelated global MCP configuration; Antigravity preflight refuses

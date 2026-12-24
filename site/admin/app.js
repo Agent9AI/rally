@@ -148,7 +148,7 @@
     credential_invalid: "Use a valid provider credential without spaces or line breaks.",
     credential_scheme_not_allowed: "That credential type is not enabled for this connector.",
     account_required: "Enter the provider account email associated with this credential.",
-    policy_configuration_required: "Add at least one approved n8n workflow ID.",
+    policy_configuration_required: "Add at least one approved workflow ID.",
     policy_scope_invalid: "Check the workflow IDs and try again.",
     canary_unavailable: "The provider did not expose Rally's fixed safe-read check.",
     canary_schema_invalid: "The provider returned an unexpected tool contract.",
@@ -1744,7 +1744,7 @@
     } else if (mode === "oauth") {
       dialogEyebrow.textContent = "Secure provider sign-in";
       dialogTitle.textContent = `Connect ${item.name}`;
-      dialogCopy.textContent = "Paste the connection URL from n8n Settings, choose the workflows Rally may use, then continue to n8n sign-in. You will return to this card automatically.";
+      dialogCopy.textContent = "Paste the connection URL from your workflow service, choose the workflows Rally may use, then continue to sign in. You will return to this card automatically.";
       endpointField.hidden = false;
       endpointInput.required = true;
       if (item.id === "n8n") {

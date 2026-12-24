@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="Workflow automation">
+  <g fill="none" stroke="#2f6fed" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M16 24h6c5 0 4-12 10-12"/>
+    <path d="M22 24c5 0 4 12 10 12"/>
+  </g>
+  <g fill="#eaf1ff" stroke="#2f6fed" stroke-width="3.2">
+    <rect x="4" y="18" width="12" height="12" rx="3.5"/>
+    <rect x="32" y="6" width="12" height="12" rx="3.5"/>
+    <rect x="32" y="30" width="12" height="12" rx="3.5"/>
+  </g>
+</svg>

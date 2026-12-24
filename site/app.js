@@ -542,7 +542,7 @@ const WEBMCP_SYSTEMS = [
   "slack",
   "github",
   "cloudflare",
-  "n8n",
+  "workflow-automation",
   "stripe",
   "bigquery",
   "atlassian",
