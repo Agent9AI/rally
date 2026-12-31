@@ -74,10 +74,16 @@ def verify_google_id_token(token: str) -> UserIdentity:
         raise _unauthorized("a verified email address is required")
 
     allowed_emails = {item.casefold() for item in _csv_env("RALLY_ALLOWED_USER_EMAILS")}
+    allowed_domains = {item.casefold() for item in _csv_env("RALLY_ALLOWED_GOOGLE_DOMAINS")}
+    public_signup = os.getenv("RALLY_ALLOW_PUBLIC_SIGNUP", "").strip() == "1"
+    if not allowed_emails and not allowed_domains and not public_signup:
+        raise HTTPException(
+            status_code=403,
+            detail="account allowlist is empty; set RALLY_ALLOWED_USER_EMAILS or explicit RALLY_ALLOW_PUBLIC_SIGNUP=1",
+        )
     if allowed_emails and email.casefold() not in allowed_emails:
         raise HTTPException(status_code=403, detail="this account is not approved for Rally")
 
-    allowed_domains = {item.casefold() for item in _csv_env("RALLY_ALLOWED_GOOGLE_DOMAINS")}
     hosted_domain = claims.get("hd")
     if allowed_domains and (
         not isinstance(hosted_domain, str) or hosted_domain.casefold() not in allowed_domains

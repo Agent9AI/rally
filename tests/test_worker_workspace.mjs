@@ -857,4 +857,34 @@ const publicDetail = await worker.fetch(new Request(
 assert.equal(publicDetail.status, 200);
 assert.equal((await publicDetail.json()).run_id, "r-20260831-agent9");
 
+for (const brokenToken of [undefined, "", "   "]) {
+  const missingPollEnv = { ...env, POLL_TOKEN: brokenToken };
+  const pendingRes = await worker.fetch(
+    new Request("https://rally.agent9.dev/pending"),
+    missingPollEnv,
+    {},
+  );
+  assert.equal(pendingRes.status, 503);
+  const ackRes = await worker.fetch(
+    new Request("https://rally.agent9.dev/ack", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ids: [] }),
+    }),
+    missingPollEnv,
+    {},
+  );
+  assert.equal(ackRes.status, 503);
+  const putRes = await worker.fetch(
+    new Request("https://rally.agent9.dev/v1/console/runs/r-20260831-nopoll", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    }),
+    missingPollEnv,
+    {},
+  );
+  assert.equal(putRes.status, 503);
+}
+
 console.log("worker workspace isolation contract passed");

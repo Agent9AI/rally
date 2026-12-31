@@ -54,15 +54,43 @@ SECRET_FILENAME = re.compile(
     r"(?:^|[\\/._-])(?:secret|secrets|credential|credentials|token|tokens|password|"
     r"private[-_]?key|api[-_]?key)(?:[\\/._-]|$)", re.IGNORECASE,
 )
+SECRET_TEXT_PATTERNS = (
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)"),
+    re.compile(r"(?i)(authorization\s*:\s*bearer\s+)[a-z0-9._~+/=-]{12,}"),
+    re.compile(r"(?i)((?:api[_-]?key|client_secret|access_token|refresh_token|password|secret)"
+               r"\s*[\"']?\s*[:=]\s*[\"']?)[a-z0-9._~+/=-]{12,}"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    re.compile(r"\bsk-(?:ant-|proj-)?[0-9A-Za-z_-]{20,}\b"),
+    re.compile(r"\b(?:sk|ghp|gho|ghu|ghs|ghr|github_pat|re)_[0-9A-Za-z_-]{20,}\b"),
+    re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b"),
+    re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}\b"),
+)
+
 SECRET_CONTENT = (
     re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
     re.compile(rb"(?i)authorization\s*:\s*bearer\s+[a-z0-9._~+/=-]{12,}"),
     re.compile(rb"(?i)(?:api[_-]?key|client_secret|access_token|refresh_token|password)"
                rb"\s*[\"']?\s*[:=]\s*[\"'][a-z0-9._~+/=-]{12,}"),
     re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b"),
-    re.compile(rb"\b(?:sk|ghp|github_pat|re)_[0-9A-Za-z_-]{20,}\b"),
+    re.compile(rb"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    re.compile(rb"\bsk-(?:ant-|proj-)?[0-9A-Za-z_-]{20,}\b"),
+    re.compile(rb"\b(?:sk|ghp|gho|ghu|ghs|ghr|github_pat|re)_[0-9A-Za-z_-]{20,}\b"),
+    re.compile(rb"\bxox[baprs]-[0-9A-Za-z-]{10,}\b"),
+    re.compile(rb"\bya29\.[0-9A-Za-z_-]{20,}\b"),
     re.compile(rb"(?i)(?:file://|/Users/|/home/[A-Za-z0-9._-]+/|[A-Z]:\\\\Users\\\\)"),
 )
+
+
+def redact_secrets(text: str) -> str:
+    """Scrub credential-shaped strings from outbound reports, emails, and snapshots."""
+    cleaned = str(text or "")
+    for pattern in SECRET_TEXT_PATTERNS:
+        if pattern.groups:
+            cleaned = pattern.sub(r"\1[REDACTED]", cleaned)
+        else:
+            cleaned = pattern.sub("[REDACTED]", cleaned)
+    return cleaned
 
 
 def _safe_attachment_name(name: str) -> str:
@@ -603,6 +631,9 @@ def send(key: str, sender: str, to: str, subject: str, text: str,
         text = rendered["text"]
         html = rendered["html"]
         reply_to = reply_to or rendered["reply_to"]
+    text = redact_secrets(text)
+    if html:
+        html = redact_secrets(html)
     payload: Dict = {"from": sender, "to": [to], "subject": subject, "text": text}
     if html:
         payload["html"] = html

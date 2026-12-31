@@ -21,6 +21,7 @@ def claims(**overrides):
 
 def install_verifier(monkeypatch, payload):
     monkeypatch.setenv("RALLY_GOOGLE_WEB_CLIENT_IDS", "rally-client.apps.googleusercontent.com")
+    monkeypatch.setenv("RALLY_ALLOWED_USER_EMAILS", "terry@example.com")
     monkeypatch.setattr(
         user_auth.google_id_token,
         "verify_oauth2_token",
@@ -69,6 +70,21 @@ def test_email_and_workspace_allowlists_are_independent(monkeypatch):
     with pytest.raises(HTTPException) as domain_error:
         user_auth.verify_google_id_token("signed-token")
     assert domain_error.value.status_code == 403
+
+
+def test_empty_allowlist_fails_closed_without_explicit_public_flag(monkeypatch):
+    install_verifier(monkeypatch, claims())
+    monkeypatch.delenv("RALLY_ALLOWED_USER_EMAILS", raising=False)
+    monkeypatch.delenv("RALLY_ALLOWED_GOOGLE_DOMAINS", raising=False)
+    monkeypatch.delenv("RALLY_ALLOW_PUBLIC_SIGNUP", raising=False)
+
+    with pytest.raises(HTTPException) as denied:
+        user_auth.verify_google_id_token("signed-token")
+    assert denied.value.status_code == 403
+
+    monkeypatch.setenv("RALLY_ALLOW_PUBLIC_SIGNUP", "1")
+    identity = user_auth.verify_google_id_token("signed-token")
+    assert identity.email == "terry@example.com"
 
 
 def test_dedicated_identity_header_is_required(monkeypatch):

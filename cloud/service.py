@@ -28,7 +28,13 @@ from telemetry import configure_logging, configure_tracing
 
 configure_tracing()
 logger = configure_logging()
-app = FastAPI(title="Rally Google Cloud Coordinator", version="1.0")
+app = FastAPI(
+    title="Rally Google Cloud Coordinator",
+    version="1.0",
+    openapi_url=None,
+    docs_url=None,
+    redoc_url=None,
+)
 session_service = InMemorySessionService()
 runner = Runner(app=adk_app, session_service=session_service)
 store: RunStore = make_store()

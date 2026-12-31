@@ -543,7 +543,8 @@ def prompt_text(authority: Dict) -> str:
 
 def assert_worker_isolation(cfg: Dict, subject: str = "local") -> None:
     """Refuse connector runs when Antigravity can bypass Rally's one gateway."""
-    if not installation_settings(cfg, subject)["enabled"]:
+    is_hosted = isinstance(subject, str) and subject.startswith("hosted:")
+    if not installation_settings(cfg, subject)["enabled"] and not is_hosted:
         return
     binary = (cfg.get("agents", {}).get("agy") or {}).get("bin", "agy")
     try:
