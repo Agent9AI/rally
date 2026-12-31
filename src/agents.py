@@ -8,13 +8,92 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import tempfile
-from typing import Dict, List, Optional, Tuple
+import time
+from typing import Callable, Dict, List, Optional, Tuple
 
 
 class AgentError(RuntimeError):
     pass
+
+
+class RunStopped(AgentError):
+    """Raised when an operator STOP sentinel interrupts an active worker turn."""
+
+
+# Explicit allowlist of ambient environment variables a worker process may
+# inherit. Runner secrets (RESEND_API_KEY, RALLY_POLL_TOKEN, RALLY_CLOUD_TOKEN,
+# etc.) are excluded by default so a prompt-injected worker cannot print them.
+BASE_ENV_ALLOWLIST = (
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL",
+    "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
+    "TMPDIR", "TEMP", "TMP",
+    "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+)
+
+FAMILY_ENV_ALLOWLIST = {
+    "anthropic": ("ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"),
+    "google": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION"),
+    "openai": ("OPENAI_API_KEY", "CODEX_HOME"),
+    "xai": ("XAI_API_KEY", "GROK_HOME"),
+}
+
+
+def worker_environment(
+    extra_env: Optional[Dict[str, str]] = None,
+    family: Optional[str] = None,
+) -> Dict[str, str]:
+    """Build a minimal, allowlisted environment for a worker subprocess."""
+    allowed = set(BASE_ENV_ALLOWLIST)
+    if family and family in FAMILY_ENV_ALLOWLIST:
+        allowed.update(FAMILY_ENV_ALLOWLIST[family])
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key in allowed and value
+    }
+    env.update({key: value for key, value in (extra_env or {}).items() if value})
+    return env
+
+
+def _terminate_process_group(proc: subprocess.Popen) -> None:
+    """Terminate the worker and any background children it spawned."""
+    try:
+        pgid = os.getpgid(proc.pid)
+    except OSError:
+        pgid = None
+    if pgid is not None:
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except OSError:
+            pass
+    else:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        if pgid is not None:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except OSError:
+                pass
+        else:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def assert_pins(agents: Dict[str, Dict]) -> None:
@@ -64,21 +143,59 @@ def assert_pins(agents: Dict[str, Dict]) -> None:
 
 
 def _run(cmd: List[str], workdir: str, timeout: int,
-         extra_env: Optional[Dict[str, str]] = None) -> str:
-    process_env = os.environ.copy()
-    process_env.update({key: value for key, value in (extra_env or {}).items() if value})
-    try:
-        p = subprocess.run(
-            cmd, cwd=workdir, timeout=timeout, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+         extra_env: Optional[Dict[str, str]] = None,
+         family: Optional[str] = None,
+         should_stop: Optional[Callable[[], bool]] = None) -> str:
+    process_env = worker_environment(extra_env, family=family)
+    if should_stop and should_stop():
+        raise RunStopped("stopped by operator before worker launch")
+    with tempfile.TemporaryFile() as output_file:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=workdir,
+            stdin=subprocess.DEVNULL,
+            stdout=output_file,
+            stderr=subprocess.STDOUT,
             env=process_env,
+            start_new_session=True,
         )
-    except subprocess.TimeoutExpired:
-        raise AgentError("turn exceeded %ds" % timeout)
-    out = p.stdout.decode("utf-8", errors="replace")
-    if p.returncode != 0:
-        raise AgentError("exit %d: %s" % (p.returncode, out[-800:]))
-    return out
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                if should_stop and should_stop():
+                    _terminate_process_group(proc)
+                    raise RunStopped("stopped by operator during turn")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    _terminate_process_group(proc)
+                    raise AgentError("turn exceeded %ds" % timeout)
+                try:
+                    proc.wait(timeout=min(0.2, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            # Always clean up any background descendants spawned in this group.
+            _terminate_process_group(proc)
+        output_file.seek(0)
+        out = output_file.read().decode("utf-8", errors="replace")
+        if proc.returncode != 0:
+            raise AgentError("exit %d: %s" % (proc.returncode, out[-800:]))
+        return out
+
+
+def _call_run(cmd: List[str], workdir: str, timeout: int,
+              extra_env: Optional[Dict[str, str]], cfg: Dict,
+              default_family: str) -> str:
+    """Invoke _run while preserving compatibility with test monkeypatches of _run."""
+    family = cfg.get("family") or default_family
+    should_stop = cfg.get("_should_stop")
+    if _run is _REAL_RUN:
+        return _run(cmd, workdir, timeout, extra_env, family=family, should_stop=should_stop)
+    return _run(cmd, workdir, timeout, extra_env)
+
+
+_REAL_RUN = _run
 
 
 def run_claude(prompt: str, workdir: str, cfg: Dict, timeout: int) -> str:
@@ -111,7 +228,7 @@ def run_claude(prompt: str, workdir: str, cfg: Dict, timeout: int) -> str:
     if mcp_config:
         cmd += ["--mcp-config", mcp_config, "--strict-mcp-config"]
     cmd.append(prompt)
-    return _run(cmd, workdir, timeout, cfg.get("connector_env"))
+    return _call_run(cmd, workdir, timeout, cfg.get("connector_env"), cfg, "anthropic")
 
 
 def run_agy(prompt: str, workdir: str, cfg: Dict, timeout: int, schema_path: str = "") -> str:
@@ -134,7 +251,7 @@ def run_agy(prompt: str, workdir: str, cfg: Dict, timeout: int, schema_path: str
     if schema_path:
         cmd += ["--output-format", "json", "--json-schema", schema_path]
     cmd.append("-p=" + prompt)
-    return _run(cmd, workdir, timeout, cfg.get("connector_env"))
+    return _call_run(cmd, workdir, timeout, cfg.get("connector_env"), cfg, "google")
 
 
 def _codex_mcp_override(path: str) -> str:
@@ -187,7 +304,7 @@ def run_codex(prompt: str, workdir: str, cfg: Dict, timeout: int,
                 prefix="rally-codex-", suffix=".txt", delete=False) as handle:
             output_path = handle.name
         cmd += ["--output-last-message", output_path, prompt]
-        combined = _run(cmd, workdir, timeout, cfg.get("connector_env"))
+        combined = _call_run(cmd, workdir, timeout, cfg.get("connector_env"), cfg, "openai")
         with open(output_path, errors="replace") as handle:
             final = handle.read().strip()
         return final or combined
@@ -231,7 +348,7 @@ def run_grok(prompt: str, workdir: str, cfg: Dict, timeout: int) -> str:
     cmd += ["-p", prompt]
     env = dict(cfg.get("connector_env") or {})
     env["GROK_HOME"] = profile_home
-    return _run(cmd, workdir, timeout, env)
+    return _call_run(cmd, workdir, timeout, env, cfg, "xai")
 
 
 DISPATCH = {"claude": run_claude, "agy": run_agy, "codex": run_codex, "grok": run_grok}

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 STATES = {"open", "claimed", "awaiting-verification", "done", "blocked", "disputed"}
 AGENTS = {"claude", "agy", "codex"}
+ITEM_ID = re.compile(r"^c[0-9]{1,3}$")
 
 _FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 
@@ -60,29 +61,51 @@ def validate_shape(env: Dict[str, Any]) -> List[str]:
             problems.append("checklist[%d] is not an object" % i)
             continue
         iid = it.get("id")
-        if not isinstance(iid, str) or not iid:
-            problems.append("checklist[%d] needs a string id" % i)
+        safe_id = iid if isinstance(iid, str) and ITEM_ID.fullmatch(iid) else "item#%d" % i
+        if not isinstance(iid, str) or not ITEM_ID.fullmatch(iid):
+            problems.append("checklist[%d] id must match c<number> (e.g. c1)" % i)
         elif iid in seen:
-            problems.append("duplicate checklist id %r" % iid)
+            problems.append("duplicate checklist id %s" % safe_id)
         else:
             seen.add(iid)
         if it.get("state") not in STATES:
-            problems.append("checklist[%s] has invalid state %r" % (iid, it.get("state")))
+            problems.append("checklist[%s] has invalid state" % safe_id)
         owner = it.get("owner")
         if owner is not None and owner not in AGENTS:
-            problems.append("checklist[%s] has invalid owner %r" % (iid, owner))
+            problems.append("checklist[%s] has invalid owner" % safe_id)
+        description = it.get("description")
+        if description is not None and not isinstance(description, str):
+            problems.append("checklist[%s] description must be a string" % safe_id)
+        evidence = it.get("evidence")
+        if evidence is not None and not isinstance(evidence, str):
+            problems.append("checklist[%s] evidence must be a string or null" % safe_id)
+        rejections = it.get("rejections", 0)
+        if rejections is not None and (
+            isinstance(rejections, bool) or not isinstance(rejections, int) or rejections < 0
+        ):
+            problems.append("checklist[%s] rejections must be a non-negative integer" % safe_id)
     return problems
 
 
+def _safe_rejections(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, int):
+        return max(0, value)
+    return 0
+
+
 def _norm(it: Dict[str, Any]) -> Dict[str, Any]:
+    desc = it.get("description")
+    ev = it.get("evidence")
     return {
         "id": it.get("id"),
-        "description": it.get("description") or "",
+        "description": desc if isinstance(desc, str) else "",
         "state": it.get("state"),
         "owner": it.get("owner"),
         "verified_by": it.get("verified_by"),
-        "evidence": it.get("evidence"),
-        "rejections": int(it.get("rejections") or 0),
+        "evidence": ev if isinstance(ev, str) else None,
+        "rejections": _safe_rejections(it.get("rejections")),
     }
 
 
@@ -108,9 +131,13 @@ def reconcile(
     seen: set = set()
 
     for raw in proposed:
+        if not isinstance(raw, dict):
+            violations.append("malformed checklist entry ignored")
+            continue
         it = _norm(raw)
         iid = it["id"]
-        if iid is None:
+        if not isinstance(iid, str) or not ITEM_ID.fullmatch(iid):
+            violations.append("invalid checklist item id ignored (must match c<number>)")
             continue
         seen.add(iid)
         old = by_id.get(iid)
@@ -131,11 +158,31 @@ def reconcile(
                 )
                 it["state"] = "open"
                 it["owner"] = None
+            elif it["state"] == "claimed":
+                if it["owner"] not in (None, actor):
+                    violations.append("%s: cannot claim a new item in another agent's name" % iid)
+                it["owner"] = actor
+            else:
+                it["owner"] = None
+            it["verified_by"] = None
             out.append(it)
             continue
 
         was, now = old["state"], it["state"]
         owner = old["owner"]
+
+        # Once verified done, an item is immutable so neither model can rewrite
+        # description or evidence under another model's verified_by stamp.
+        if was == "done":
+            if (
+                now != "done"
+                or it["owner"] != owner
+                or (it["description"] and it["description"] != old["description"])
+                or (it["evidence"] and it["evidence"] != old["evidence"])
+            ):
+                violations.append("%s: done items are frozen and cannot be modified" % iid)
+            out.append(old)
+            continue
 
         # Second Wind is runner-granted authority, never something a model may
         # award itself. During one explicit recovery handoff, the backup may
@@ -156,9 +203,17 @@ def reconcile(
 
         if was == now and owner == it["owner"]:
             merged = dict(old)
-            # Evidence and description may always be enriched in place.
-            merged["evidence"] = it["evidence"] or old["evidence"]
-            merged["description"] = it["description"] or old["description"]
+            desc_changed = bool(it["description"] and it["description"] != old["description"])
+            if was == "awaiting-verification" and desc_changed:
+                merged["description"] = it["description"]
+                merged["state"] = "claimed"
+                merged["verified_by"] = None
+                violations.append(
+                    "%s: description changed while awaiting verification, returned to claimed" % iid
+                )
+            else:
+                merged["evidence"] = it["evidence"] or old["evidence"]
+                merged["description"] = it["description"] or old["description"]
             out.append(merged)
             continue
 
@@ -200,8 +255,10 @@ def reconcile(
             continue
 
         if now == "claimed" and was == "open":
+            if it["owner"] not in (None, actor):
+                violations.append("%s: cannot claim an item in another agent's name" % iid)
             merged = dict(old)
-            merged.update(state="claimed", owner=it["owner"] or actor)
+            merged.update(state="claimed", owner=actor)
             out.append(merged)
             continue
 

@@ -87,6 +87,7 @@ def _public_text(value, limit: int, redactions: List[tuple]) -> str:
     cleaned = LOCAL_MARKDOWN_FILE_LINK_RE.sub(r"\1", cleaned)
     cleaned = LOCAL_FILE_URL_RE.sub("[local-file]", cleaned)
     cleaned = LOCAL_ABSOLUTE_PATH_RE.sub("[local-path]", cleaned)
+    cleaned = transport.redact_secrets(cleaned)
     return cleaned[:limit]
 
 
@@ -456,7 +457,20 @@ def build_snapshot(
         # The Worker hashes workspace_id before storage and removes it from the
         # browser payload. Public visibility remains a separate explicit opt-in.
         "workspace_id": workspace_id,
-        "visibility": "public" if settings.get("public") else "private",
+        # Never silently publish email- or dashboard-commissioned jobs on a
+        # shared queue; require an explicit per-job public_opt_in flag.
+        "visibility": (
+            "public"
+            if settings.get("public")
+            and (
+                state.get("public_opt_in") is True
+                or (
+                    not state.get("commissioned_by")
+                    and not state.get("hosted_run_authority")
+                )
+            )
+            else "private"
+        ),
         "run_id": _text(state.get("run_id"), 80),
         "title": title,
         "created_at": _text(state.get("created"), 40),

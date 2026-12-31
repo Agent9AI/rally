@@ -1216,7 +1216,7 @@ function normalizeConsoleRun(value, expectedRunId) {
 
 /** Hash first so even different-length secrets use a fixed-size comparison. */
 async function safeEqual(a, b) {
-  if (typeof a !== "string" || typeof b !== "string") return false;
+  if (typeof a !== "string" || typeof b !== "string" || !a || !b) return false;
   const encoder = new TextEncoder();
   const [aHash, bHash] = await Promise.all([
     crypto.subtle.digest("SHA-256", encoder.encode(a)),
@@ -1228,6 +1228,17 @@ async function safeEqual(a, b) {
 function bearer(request) {
   const h = request.headers.get("authorization") || "";
   return h.startsWith("Bearer ") ? h.slice(7) : "";
+}
+
+async function requirePollAuth(request, env) {
+  const configured = typeof env.POLL_TOKEN === "string" ? env.POLL_TOKEN.trim() : "";
+  if (!configured) {
+    return json({ error: "runner authentication is not configured" }, 503);
+  }
+  if (!(await safeEqual(bearer(request), configured))) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  return null;
 }
 
 function base64(bytes) {
@@ -1264,9 +1275,8 @@ function hexBytes(value) {
 
 async function publishConsoleArtifact(request, url, env, route) {
   if (url.search) return json({ error: "artifact route does not accept a query" }, 400);
-  if (!(await safeEqual(bearer(request), env.POLL_TOKEN || ""))) {
-    return json({ error: "unauthorized" }, 401);
-  }
+  const pollDenied = await requirePollAuth(request, env);
+  if (pollDenied) return pollDenied;
   if (!env.ARTIFACTS || typeof env.ARTIFACTS.put !== "function") {
     return json({ error: "artifact storage unavailable" }, 503);
   }
@@ -1647,9 +1657,8 @@ export default {
       }
 
       if (request.method === "PUT") {
-        if (!(await safeEqual(bearer(request), env.POLL_TOKEN || ""))) {
-          return json({ error: "unauthorized" }, 401);
-        }
+        const pollDenied = await requirePollAuth(request, env);
+        if (pollDenied) return pollDenied;
         const raw = await boundedText(request, MAX_CONSOLE_BODY);
         if (raw === null) return json({ error: "too large" }, 413);
         let normalized;
@@ -1810,9 +1819,8 @@ export default {
 
     // --- runner collects -------------------------------------------------
     if (path === "/pending" || path === "/ack") {
-      if (!(await safeEqual(bearer(request), env.POLL_TOKEN || ""))) {
-        return json({ error: "unauthorized" }, 401);
-      }
+      const pollDenied = await requirePollAuth(request, env);
+      if (pollDenied) return pollDenied;
     }
 
     if (request.method === "GET" && path === "/pending") {

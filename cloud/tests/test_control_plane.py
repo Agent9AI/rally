@@ -325,6 +325,7 @@ async def test_control_plane_is_no_store_and_denies_unauthenticated_requests(mon
         "verify_google_id_token",
         lambda token: identity if token == "signed-google-token" else None,
     )
+    monkeypatch.setenv("RALLY_ALLOWED_USER_EMAILS", "owner@example.com")
     monkeypatch.setenv("RALLY_ADMIN_RETURN_URL", "https://rally.agent9.dev/admin/")
     form = urlencode({"credential": "signed-google-token", "g_csrf_token": "csrf-value"})
 

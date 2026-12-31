@@ -20,5 +20,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false \
     OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=NO_CONTENT
 
+RUN useradd --create-home --shell /usr/sbin/nologin appuser && chown -R appuser:appuser /app
+USER appuser
+
 EXPOSE 8080
 CMD ["uv", "run", "--no-sync", "uvicorn", "service:app", "--host", "0.0.0.0", "--port", "8080"]

@@ -60,8 +60,10 @@ ORIGINAL_MESSAGE = re.compile(
     r"^\s*-{2,}\s*Original Message\s*-{2,}\s*$", re.IGNORECASE
 )
 FORWARDED_MESSAGE = re.compile(
-    r"^\s*-{2,}\s*Forwarded message\s*-{2,}\s*$", re.IGNORECASE
+    r"^\s*(?:-{2,}\s*Forwarded message\s*-{2,}|Begin forwarded message:)\s*$", re.IGNORECASE
 )
+OUTLOOK_HEADER_FROM = re.compile(r"^\s*From:\s+.+$", re.IGNORECASE)
+OUTLOOK_HEADER_SENT = re.compile(r"^\s*(?:Sent|Date):\s+.+$", re.IGNORECASE)
 MESSAGE_ID = re.compile(r"^<[^<>\s\x00-\x1f\x7f]{1,996}>$")
 MOBILE_FOOTER = re.compile(
     r"^Sent from my (?:iPhone|iPad|Android)$", re.IGNORECASE
@@ -271,6 +273,8 @@ def parse_raw_headers(header_block: bytes) -> Message:
             and headers.get_content_maintype() == "multipart"
             and bool(headers.get_boundary())
         )
+        if headers.get_content_maintype() == "multipart" and not headers.get_boundary():
+            raise RawMessageError("raw email multipart header is missing boundary")
         if message_defects and not allowed_header_only_multipart:
             raise RawMessageError("raw email headers contain parser defects")
     except RawMessageError:
@@ -390,6 +394,10 @@ def strip_quoted(text: str) -> str:
             break
         if (REPLY_WROTE.match(line) or ORIGINAL_MESSAGE.match(line)
                 or FORWARDED_MESSAGE.match(line)):
+            break
+        if (OUTLOOK_HEADER_FROM.match(line)
+                and index + 1 < len(source)
+                and OUTLOOK_HEADER_SENT.match(source[index + 1])):
             break
         if line.lstrip().startswith(">"):
             continue
@@ -627,8 +635,32 @@ def classify(msg: Dict, cfg: Dict, raw_headers: Optional[Message] = None) -> Tup
     projected_sender = _visible_sender(msg.get("from"))
     raw_from = _header_values(raw_headers, "From")
     sender = _visible_sender(raw_from[0]) if len(raw_from) == 1 else None
-    to = set(addresses(msg.get("to")) + addresses(msg.get("cc")))
-    subject = msg.get("subject") if isinstance(msg.get("subject"), str) else ""
+
+    # Reject duplicated critical headers (DKIM replay/header-injection defense)
+    # and automatically generated out-of-office replies.
+    if raw_headers is not None:
+        for hdr in ("Subject", "To", "Date", "Message-ID"):
+            if len(_header_values(raw_headers, hdr)) > 1:
+                return "ignored", {"why": "duplicate %s header in raw email" % hdr}
+        auto_submitted = [
+            v.strip().lower() for v in _header_values(raw_headers, "Auto-Submitted") if v.strip()
+        ]
+        if any(v != "no" for v in auto_submitted):
+            return "ignored", {"why": "automatically generated email ignored"}
+        raw_to = _header_values(raw_headers, "To")
+        raw_cc = _header_values(raw_headers, "Cc")
+        if raw_to or raw_cc:
+            to = set(addresses(raw_to) + addresses(raw_cc))
+        else:
+            to = set(addresses(msg.get("to")) + addresses(msg.get("cc")))
+        raw_subject = _header_values(raw_headers, "Subject")
+        if len(raw_subject) == 1:
+            subject = raw_subject[0]
+        else:
+            subject = msg.get("subject") if isinstance(msg.get("subject"), str) else ""
+    else:
+        to = set(addresses(msg.get("to")) + addresses(msg.get("cc")))
+        subject = msg.get("subject") if isinstance(msg.get("subject"), str) else ""
     # A mail subject is often the actual request ("Create a beagle image") and
     # the body merely supplies preferences or context. Collapse whitespace so
     # an RFC-folded subject stays readable, then put it first in the commission.
@@ -646,6 +678,8 @@ def classify(msg: Dict, cfg: Dict, raw_headers: Optional[Message] = None) -> Tup
 
     tagged = RUN_TAG.search(subject)
     is_commission = ing["commission_address"].lower() in to
+    if not is_commission:
+        return "ignored", {"why": "not addressed to the commission address"}
     if tagged or is_commission:
         if not _email_authenticates(raw_headers, sender):
             return "ignored", {
@@ -699,7 +733,7 @@ def valid_email(value) -> Optional[str]:
     return email
 
 
-def classify_dashboard(payload: Dict) -> Tuple[str, Dict]:
+def classify_dashboard(payload: Dict, cfg: Optional[Dict] = None) -> Tuple[str, Dict]:
     """Validate one server-authored dashboard envelope as a commission only."""
     invalid = ("ignored", {"why": "invalid dashboard commission envelope"})
     if not isinstance(payload, dict) or set(payload) != {
@@ -755,6 +789,10 @@ def classify_dashboard(payload: Dict) -> Tuple[str, Dict]:
             or not isinstance(workspace_id, str) or not WORKSPACE_ID.fullmatch(workspace_id)
             or sender is None):
         return invalid
+    if cfg is not None:
+        owners = {a.lower() for a in (cfg.get("ingress") or {}).get("owners", [])}
+        if not owners or sender not in owners:
+            return "ignored", {"why": "dashboard requester %s is not an approved commissioner" % sender}
 
     task = "%s\n\nGoal:\n%s" % (title, goal)
     if source_run_id:
@@ -794,7 +832,7 @@ def collect(cfg: Dict) -> List[Dict]:
                 })
                 continue
         elif isinstance(payload, dict) and payload.get("source") == "dashboard":
-            kind, detail = classify_dashboard(payload)
+            kind, detail = classify_dashboard(payload, cfg)
             out.append({
                 "id": rec["id"], "kind": kind, "detail": detail,
                 "subject": detail.get("subject"), "from": detail.get("sender"),

@@ -139,12 +139,17 @@ variable "control_plane_allowed_origins" {
 }
 
 variable "control_plane_allowed_user_emails" {
-  description = "Initial account allowlist; explicitly pass an empty list only for a deliberate public launch."
+  description = "Required account allowlist for the private Rally control plane."
   type        = list(string)
   default = [
     "imterryim@gmail.com",
     "terry@agent9.dev",
   ]
+
+  validation {
+    condition     = length(var.control_plane_allowed_user_emails) > 0
+    error_message = "control_plane_allowed_user_emails must not be empty; configure explicit accounts."
+  }
 }
 
 variable "operator_member" {

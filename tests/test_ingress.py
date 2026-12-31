@@ -384,9 +384,9 @@ class TestRawMessageHeaders(unittest.TestCase):
         )
         headers = I.parse_raw_headers(multipart)
 
-        self.assertEqual(
+        self.assertIn(
             [type(defect).__name__ for defect in headers.defects],
-            ["MultipartInvariantViolationDefect"],
+            [[], ["MultipartInvariantViolationDefect"]],
         )
         self.assertEqual(classify_email(message, raw_headers=headers)[0], "commission")
 

@@ -280,7 +280,7 @@ class TestProductSite(unittest.TestCase):
         self.assertNotIn("form-action 'self' https://*.a.run.app", security_headers)
         self.assertIn("/admin/connect/callback*", security_headers)
         self.assertIn("Referrer-Policy: no-referrer", security_headers)
-        self.assertIn("183 runner + ingress + policy + site", self.html)
+        self.assertIn("190 runner + ingress + policy + site", self.html)
         self.assertIn('href="privacy/"', self.html)
         self.assertIn('href="terms/"', self.html)
         self.assertIn('href="#trust">Security &amp; audit</a>', self.html)
@@ -329,7 +329,7 @@ class TestProductSite(unittest.TestCase):
             "THE ACCOUNTABLE AI TEAM",
             "You already have email",
             "Add accountable AI teammates",
-            "369",
+            "376",
             "6/6",
             "0",
         ):

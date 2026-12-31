@@ -156,7 +156,13 @@ class BoundedAuthBodyMiddleware:
             response = JSONResponse({"detail": "request body is too large"}, status_code=413)
             await response(scope, receive, send)
 
-app = FastAPI(title="Rally Control Plane", version="0.1")
+app = FastAPI(
+    title="Rally Control Plane",
+    version="0.1",
+    openapi_url=None,
+    docs_url=None,
+    redoc_url=None,
+)
 app.add_middleware(BoundedAuthBodyMiddleware)
 allowed_origins = tuple(
     origin.strip() for origin in os.getenv("RALLY_ALLOWED_ORIGINS", "").split(",") if origin.strip()
@@ -687,6 +693,9 @@ def _session_identity_is_allowed(identity: UserIdentity) -> bool:
         for item in os.getenv("RALLY_ALLOWED_GOOGLE_DOMAINS", "").split(",")
         if item.strip()
     }
+    public_signup = os.getenv("RALLY_ALLOW_PUBLIC_SIGNUP", "").strip() == "1"
+    if not allowed_emails and not allowed_domains and not public_signup:
+        return False
     return not allowed_domains or (
         isinstance(identity.hosted_domain, str)
         and identity.hosted_domain.casefold() in allowed_domains
